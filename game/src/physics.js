@@ -1,0 +1,324 @@
+// Salvage Yard — physics.js: a small hand-written verlet physics engine.
+// No external engine: particles, sticks (beams/ropes/springs), static segments,
+// circle collisions, breakable joints and impact damage. Written for this game.
+
+import { WORLD } from './config.js';
+
+let nextParticleId = 1;
+let nextStickId = 1;
+
+export function createWorld() {
+  return {
+    particles: [],
+    sticks: [],
+    statics: [],
+    time: 0,
+    running: false,
+    onBreak: null,      // (stick, cause) => void
+    onDestroy: null,    // (particle, cause) => void
+    onImpact: null,     // (particle, speed) => void
+  };
+}
+
+export function addParticle(world, opts) {
+  const p = {
+    id: nextParticleId++,
+    x: opts.x, y: opts.y, ox: opts.x, oy: opts.y,
+    fx: 0, fy: 0,
+    r: opts.r ?? 6,
+    mass: opts.mass ?? 1,
+    invMass: 0,
+    fixed: !!opts.fixed,
+    kind: opts.kind ?? 'point',
+    mat: opts.mat ?? 'wood',
+    health: opts.health ?? 30,
+    maxHealth: opts.health ?? 30,
+    group: opts.group ?? 0,
+    dead: false,
+    lift: opts.lift ?? 0,       // balloon buoyancy (upward accel)
+    thrust: opts.thrust ?? 0,   // rocket thrust
+    thrustAngle: opts.thrustAngle ?? 0,
+    drive: opts.drive ?? 0,     // wheel drive force
+    label: opts.label ?? '',
+  };
+  p.invMass = p.fixed ? 0 : 1 / p.mass;
+  world.particles.push(p);
+  return p;
+}
+
+export function addStick(world, a, b, opts = {}) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const s = {
+    id: nextStickId++,
+    a, b,
+    rest: opts.rest ?? Math.hypot(dx, dy),
+    stiff: opts.stiff ?? 1,
+    breakStrain: opts.breakStrain ?? 0.2,
+    mat: opts.mat ?? 'wood',
+    kind: opts.kind ?? 'beam',
+    thickness: opts.thickness ?? 7,
+    dead: false,
+    strained: 0,
+  };
+  world.sticks.push(s);
+  return s;
+}
+
+export function addStatic(world, x1, y1, x2, y2, opts = {}) {
+  // nx/ny is the solid side's unit normal: the side particles must stay on.
+  // A floor's normal points up, a ceiling's down, a wall's inward. Without
+  // it the segment is a two-sided line, and a part that sinks a hair past
+  // it gets pushed further down instead of back up — straight through.
+  const s = {
+    x1, y1, x2, y2,
+    friction: opts.friction ?? 0.25,
+    bounce: opts.bounce ?? 0.1,
+    label: opts.label ?? '',
+    nx: opts.nx ?? null,
+    ny: opts.ny ?? null,
+  };
+  world.statics.push(s);
+  return s;
+}
+
+export function removeParticle(world, p) {
+  p.dead = true;
+  for (const s of world.sticks) {
+    if (s.a === p || s.b === p) s.dead = true;
+  }
+}
+
+export function removeStick(world, s) {
+  s.dead = true;
+}
+
+function applyForces(world, dt, gravityScale = 1) {
+  for (const p of world.particles) {
+    if (p.dead || p.fixed) continue;
+    p.fy += WORLD.gravity * gravityScale * p.mass;
+    if (p.lift) p.fy -= p.lift * gravityScale * p.mass;
+    if (p.thrust) {
+      p.fx += Math.cos(p.thrustAngle) * p.thrust * gravityScale * p.mass;
+      p.fy += Math.sin(p.thrustAngle) * p.thrust * gravityScale * p.mass;
+    }
+  }
+}
+
+function integrate(world, dt) {
+  for (const p of world.particles) {
+    if (p.dead || p.fixed) continue;
+    // clamp the step so a fast part can never jump clean over a thin floor
+    let vx = (p.x - p.ox) * WORLD.airDrag;
+    let vy = (p.y - p.oy) * WORLD.airDrag;
+    const speed = Math.hypot(vx, vy);
+    const maxStep = 12;
+    if (speed > maxStep) {
+      vx = (vx / speed) * maxStep;
+      vy = (vy / speed) * maxStep;
+    }
+    const nx = p.x + vx + p.fx * dt * dt;
+    const ny = p.y + vy + p.fy * dt * dt;
+    p.ox = p.x; p.oy = p.y;
+    p.x = nx; p.y = ny;
+    p.fx = 0; p.fy = 0;
+  }
+}
+
+function solveSticks(world) {
+  for (const s of world.sticks) {
+    if (s.dead) continue;
+    const a = s.a, b = s.b;
+    if (a.dead || b.dead) { s.dead = true; continue; }
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let dist = Math.hypot(dx, dy);
+    if (dist === 0) continue;
+    const strain = (dist - s.rest) / s.rest;
+    s.strained = strain;
+    if (Math.abs(strain) > s.breakStrain) {
+      s.dead = true;
+      if (world.onBreak) world.onBreak(s, strain > 0 ? 'stretched' : 'crushed');
+      continue;
+    }
+    const diff = (dist - s.rest) / dist;
+    const k = s.stiff * 0.5;
+    const wSum = a.invMass + b.invMass;
+    if (wSum === 0) continue;
+    const wa = (a.invMass / wSum) * k;
+    const wb = (b.invMass / wSum) * k;
+    a.x += dx * diff * wa;
+    a.y += dy * diff * wa;
+    b.x -= dx * diff * wb;
+    b.y -= dy * diff * wb;
+  }
+}
+
+function collideParticleStatic(world, p) {
+  for (const seg of world.statics) {
+    const dx = seg.x2 - seg.x1;
+    const dy = seg.y2 - seg.y1;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 === 0 ? 0 : ((p.x - seg.x1) * dx + (p.y - seg.y1) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    const cx = seg.x1 + dx * t;
+    const cy = seg.y1 + dy * t;
+    // capture the velocity BEFORE the positional push-out: the push is a
+    // correction, not motion, and feeding it back as velocity pumps energy
+    // into resting contacts until parts sink through the floor
+    const vx = p.x - p.ox;
+    const vy = p.y - p.oy;
+    let nx, ny, push;
+    if (seg.nx !== null && seg.ny !== null) {
+      // one-sided: signed distance along the solid normal; anything closer
+      // than the radius is pushed back out on the solid side
+      const sd = (p.x - cx) * seg.nx + (p.y - cy) * seg.ny;
+      if (sd >= p.r) continue;
+      nx = seg.nx; ny = seg.ny;
+      push = p.r - sd;
+    } else {
+      let rx = p.x - cx;
+      let ry = p.y - cy;
+      let dist = Math.hypot(rx, ry);
+      if (dist >= p.r) continue;
+      if (dist === 0) { rx = 0; ry = -1; dist = 1; }
+      nx = rx / dist; ny = ry / dist;
+      push = p.r - dist;
+    }
+    p.x += nx * push;
+    p.y += ny * push;
+    // impact speed along the normal, for damage + sound
+    const into = -(vx * nx + vy * ny);
+    if (into > 2.5 && world.onImpact) world.onImpact(p, into);
+    // friction + a little bounce along the surface
+    const tx = -ny, ty = nx;
+    const tvx = vx * tx + vy * ty;
+    p.ox = p.x - (vx - nx * (vx * nx + vy * ny) * (1 + seg.bounce) - tx * tvx * seg.friction);
+    p.oy = p.y - (vy - ny * (vx * nx + vy * ny) * (1 + seg.bounce) - ty * tvx * seg.friction);
+  }
+}
+
+function collideParticles(world) {
+  const ps = world.particles;
+  for (let i = 0; i < ps.length; i++) {
+    const a = ps[i];
+    if (a.dead || a.fixed) continue;
+    for (let j = i + 1; j < ps.length; j++) {
+      const b = ps[j];
+      if (b.dead) continue;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const min = a.r + b.r;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= min * min || d2 === 0) continue;
+      const d = Math.sqrt(d2);
+      const overlap = (min - d) / d;
+      const wSum = a.invMass + b.invMass;
+      if (wSum === 0) continue;
+      const wa = (a.invMass / wSum) * overlap * 0.5;
+      const wb = (b.invMass / wSum) * overlap * 0.5;
+      a.x -= dx * wa; a.y -= dy * wa;
+      b.x += dx * wb; b.y += dy * wb;
+    }
+  }
+}
+
+function applyDrive(world, scale = 1) {
+  for (const p of world.particles) {
+    if (p.dead || p.fixed || !p.drive) continue;
+    // a driven wheel pushes itself forward while it touches the ground
+    if (p.y + p.r >= WORLD.groundY - 2) {
+      p.x += p.drive * scale;
+    }
+  }
+}
+
+// One fixed step of the simulation. dt is in frame units (1 = one 60fps
+// frame). The step is split into 6 substeps: a fast part then moves less
+// than a particle radius per substep, so it can never tunnel through the
+// thin ground line. Gravity is scaled so the total pull per frame is the
+// same as a single step.
+const SUBSTEPS = 6;
+
+export function stepWorld(world, dt = 1) {
+  if (!world.running) return;
+  world.time += dt;
+  const h = dt / SUBSTEPS;
+  for (let s = 0; s < SUBSTEPS; s++) {
+    applyForces(world, h, SUBSTEPS);
+    integrate(world, h);
+    for (let i = 0; i < 4; i++) solveSticks(world);
+    for (const p of world.particles) {
+      if (!p.dead && !p.fixed) collideParticleStatic(world, p);
+    }
+    collideParticles(world);
+    applyDrive(world, 1 / SUBSTEPS);
+  }
+  // sweep dead entries out, cheaply, once a step
+  if (world.particles.some((p) => p.dead)) {
+    world.particles = world.particles.filter((p) => !p.dead);
+  }
+  if (world.sticks.some((s) => s.dead)) {
+    world.sticks = world.sticks.filter((s) => !s.dead);
+  }
+}
+
+// Damage a particle by an amount; destroys it (and its sticks) at zero health.
+export function damageParticle(world, p, amount, cause) {
+  if (p.dead || p.fixed) return false;
+  p.health -= amount;
+  if (p.health > 0) return false;
+  if (world.onDestroy) world.onDestroy(p, cause);
+  removeParticle(world, p);
+  return true;
+}
+
+// An explosion: radial impulse + damage, used by powder barrels.
+export function applyExplosion(world, x, y, radius, power) {
+  for (const p of world.particles) {
+    if (p.dead || p.fixed) continue;
+    const dx = p.x - x;
+    const dy = p.y - y;
+    const d = Math.hypot(dx, dy);
+    if (d > radius + p.r) continue;
+    const fall = 1 - d / (radius + p.r);
+    const nx = d === 0 ? 0 : dx / d;
+    const ny = d === 0 ? -1 : dy / d;
+    p.x += nx * power * fall * 0.6;
+    p.y += ny * power * fall * 0.6;
+    damageParticle(world, p, 60 * fall + 10, 'explosion');
+  }
+}
+
+// Helpers the game and the demo scenes use.
+export function particleSpeed(p) {
+  return Math.hypot(p.x - p.ox, p.y - p.oy);
+}
+
+// Pin a particle in place (build mode) or release it (launch).
+export function pinParticle(p, pinned) {
+  p.fixed = pinned;
+  p.invMass = pinned ? 0 : 1 / p.mass;
+  if (pinned) { p.ox = p.x; p.oy = p.y; }
+}
+
+export function nearestParticle(world, x, y, maxDist = 40) {
+  let best = null;
+  let bestD = maxDist;
+  for (const p of world.particles) {
+    if (p.dead || p.fixed) continue;
+    const d = Math.hypot(p.x - x, p.y - y);
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  return best;
+}
+
+export function worldMass(world) {
+  let m = 0;
+  for (const p of world.particles) if (!p.dead && !p.fixed) m += p.mass;
+  return m;
+}
+
+export function countParts(world) {
+  return world.particles.filter((p) => !p.dead && !p.fixed).length;
+}

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Salvage Yard — Build it, break it, sell the scrap</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="topbar">
+  <h1>SALVAGE YARD</h1>
+  <p id="tagline">Build it, break it, sell the scrap.</p>
+  <div id="hud">
+    <div class="hud-box"><span class="hud-label">SCRAP</span><span id="hud-scrap">$0</span></div>
+    <div class="hud-box"><span class="hud-label">COMBO</span><span id="hud-combo">x1</span></div>
+    <div class="hud-box"><span class="hud-label">RANK</span><span id="hud-rank">Rookie</span></div>
+    <div class="hud-box"><span class="hud-label">YARD</span><span id="hud-parts">0 parts</span></div>
+    <div class="hud-box"><span class="hud-label">RUN</span><span id="hud-run-scrap">Run: $0</span></div>
+  </div>
+  <div id="controls">
+    <button id="btn-launch" class="big">LAUNCH</button>
+    <button id="btn-reset">REBUILD</button>
+    <button id="btn-quake">QUAKE BALL</button>
+    <button id="btn-clear">CLEAR</button>
+    <button id="btn-contracts">CONTRACTS</button>
+    <button id="btn-sound">SOUND ON</button>
+  </div>
+  <p id="mode-label">BUILD MODE — drag parts into the yard</p>
+</header>
+<main>
+  <aside id="toolbar" aria-label="Build tools"></aside>
+  <div id="stage">
+    <canvas id="game" width="1280" height="800"></canvas>
+    <p id="hint">Drag to lay a wood plank</p>
+    <p id="keys">Mouse: build with the toolbar · LAUNCH to run the physics · drag the wrecking ball in a run to aim it · QUAKE swings the ball</p>
+  </div>
+  <aside id="contracts" aria-label="Salvage contracts">
+    <h2>Salvage Contracts</h2>
+    <p class="contracts-sub">Finish a contract, take the bonus. One new daily contract every day.</p>
+    <div id="contract-list"></div>
+  </aside>
+</main>
+<footer>
+  <p>Salvage Yard — an original physics sandbox. 8 materials, 5 powered parts, 12 contracts, combo up to x8, 5 ranks. Built with a hand-written verlet physics engine; no network, no libraries.</p>
+</footer>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
