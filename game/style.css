@@ -1,5 +1,7 @@
 /* Salvage Yard — flat, high-contrast yard UI. No gradients, no glass,
-   no emoji icons: solid panels, one accent orange, readable at a glance. */
+   no emoji icons: solid panels, one accent orange, readable at a glance.
+   Layout: dark top bar with the HUD, a three-column middle (toolbar,
+   canvas, contracts), and a quiet footer line. */
 
 * { box-sizing: border-box; }
 
@@ -9,6 +11,8 @@ body {
   color: #1f2a33;
   font-family: Verdana, Geneva, sans-serif;
 }
+
+/* ---- top bar: title, tagline, HUD, controls ---- */
 
 #topbar {
   background: #1f2a33;
@@ -67,6 +71,14 @@ body {
   flex-wrap: wrap;
 }
 
+#mode-label {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: #ffc53d;
+}
+
+/* ---- buttons ---- */
+
 button {
   font-family: Verdana, Geneva, sans-serif;
   font-weight: bold;
@@ -76,6 +88,7 @@ button {
   background: #f5f1e6;
   color: #1f2a33;
   cursor: pointer;
+  transition: transform 0.08s ease, background 0.08s ease;
 }
 
 button:hover {
@@ -100,11 +113,12 @@ button.big:hover {
   background: #ff8c3d;
 }
 
-#mode-label {
-  margin: 8px 0 0;
-  font-size: 13px;
-  color: #ffc53d;
+button:focus-visible {
+  outline: 3px solid #ffc53d;
+  outline-offset: 2px;
 }
+
+/* ---- middle: toolbar, stage, contracts ---- */
 
 main {
   display: flex;
@@ -151,11 +165,6 @@ main {
   cursor: crosshair;
 }
 
-button:focus-visible {
-  outline: 3px solid #ffc53d;
-  outline-offset: 2px;
-}
-
 #keys {
   margin: 4px 0 0;
   font-size: 12px;
@@ -168,6 +177,14 @@ button:focus-visible {
   font-weight: bold;
   color: #5d4526;
 }
+
+.noscript {
+  margin: 12px 20px;
+  font-weight: bold;
+  color: #a92c31;
+}
+
+/* ---- contracts panel (hidden until CONTRACTS is pressed) ---- */
 
 #contracts {
   width: 300px;
@@ -234,8 +251,28 @@ button:focus-visible {
   border-color: #ff7a1a;
 }
 
+/* ---- footer ---- */
+
 footer {
   padding: 4px 20px 16px;
   font-size: 12px;
   color: #5d4526;
+}
+
+/* ---- narrow screens: stack the three columns ---- */
+
+@media (max-width: 900px) {
+  main {
+    flex-direction: column;
+  }
+
+  #toolbar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    width: auto;
+  }
+
+  #contracts {
+    width: auto;
+  }
 }

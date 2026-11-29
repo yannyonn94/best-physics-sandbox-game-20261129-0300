@@ -2,14 +2,18 @@
 // Build in the yard, launch the rig down the ramp, and sell the scrap the
 // crusher and the wrecking ball make of it. 8 materials, 5 powered parts,
 // 12 contracts, a daily contract, combo x8, 5 ranks.
+//
+// Layout: scoring hooks first (the world calls back into the game), then
+// modes (build / launch / reset), input, toolbar + buttons, HUD + contracts,
+// the renderer (one draw function per kind), and the main loop last.
 
-import { WORLD, COLORS, MATERIALS } from './config.js';
-import { createWorld, stepWorld, pinParticle, nearestParticle, particleSpeed } from './physics.js';
+import { WORLD, COLORS, MATERIALS, CRUSHER_BOX } from './config.js';
+import { createWorld, stepWorld } from './physics.js';
 import { createBuilder, setTool, builderPointerDown, builderPointerMove, builderPointerUp, freezeYard, releaseYard, clearYard, snapshotBlueprint, rebuildFromBlueprint, TOOLS } from './builder.js';
-import { buildYard, swingWreckingBall, createRunState, awardScrap, runFrame, maybeExplodeBarrel, grindCrusher } from './simulation.js';
+import { buildYard, swingWreckingBall, createRunState, awardScrap, runFrame, maybeExplodeBarrel } from './simulation.js';
 import { createProgress, checkContracts, countWorld, contractProgressText, contractList, dailyStatus, rankFor } from './contracts.js';
-import { createEffects, burst, dustPuff, sparkBurst, floatText, addShake, updateEffects, drawEffects, thudRing } from './effects.js';
-import { createAudio, playClick, playClunk, playCrack, playBoom, playCoin, playLaunch, playWin, playGrind, toggleSound } from './audio.js';
+import { createEffects, burst, dustPuff, sparkBurst, floatText, addShake, updateEffects, drawEffects, thudRing, cheerBurst } from './effects.js';
+import { createAudio, playClick, playClunk, playCrack, playBoom, playCoin, playLaunch, playWin, playGrind, playThud, toggleSound } from './audio.js';
 import { SCENES } from './scenes.js';
 
 const canvas = document.getElementById('game');
@@ -34,32 +38,46 @@ const game = {
   maxStack: 0,
   draggingBall: false,
   lastGrindSound: 0,
+  announceSlot: 0, // next free row for a CONTRACT DONE banner, so two ticks never share one
 };
 
 let drumAngle = 0;
 
 // ---- scoring hooks: the world calls back into the game ----
 
-world.onBreak = (stick, cause) => {
-  const value = awardScrap(run, stick);
+function nearBall(thing) {
+  const bx = yard.ball.x, by = yard.ball.y;
+  const x = thing.x ?? (thing.a.x + thing.b.x) / 2;
+  const y = thing.y ?? (thing.a.y + thing.b.y) / 2;
+  return Math.hypot(x - bx, y - by) < 160;
+}
+
+// A break pays scrap through the combo, shows the value where it happened,
+// and counts toward the wrecking-ball contract when it happened near the ball.
+function payForBreak(thing, cause) {
+  const value = awardScrap(run, thing);
   progress.totalScrap += value;
   progress.dailyScrap += value;
+  const x = thing.x ?? (thing.a.x + thing.b.x) / 2;
+  const y = thing.y ?? (thing.a.y + thing.b.y) / 2;
+  floatText(effects, x, y - 12, `+$${value}`, '#ffc53d');
+  if (nearBall(thing)) run.ballBreaks += 1;
+  return value;
+}
+
+world.onBreak = (stick, cause) => {
+  payForBreak(stick, cause);
   burst(effects, (stick.a.x + stick.b.x) / 2, (stick.a.y + stick.b.y) / 2, {
     count: 10, colors: ['#b07a3f', '#7d8a96', '#d9c07a'], speed: 3,
   });
-  floatText(effects, (stick.a.x + stick.b.x) / 2, (stick.a.y + stick.b.y) / 2 - 10, `+$${value}`, '#ffc53d');
   playCrack(audio);
-  if (nearBall(stick)) run.ballBreaks += 1;
 };
 
 world.onDestroy = (p, cause) => {
-  const value = awardScrap(run, p);
-  progress.totalScrap += value;
+  payForBreak(p, cause);
   progress.totalBreaks += 1;
   progress.dailyBreaks += 1;
-  progress.dailyScrap += value;
   burst(effects, p.x, p.y, { count: 16, colors: [MATERIALS[p.mat]?.color ?? '#888888', '#ffc53d', '#ffffff'], speed: 4 });
-  floatText(effects, p.x, p.y - 14, `+$${value}`, '#ffc53d');
   addShake(effects, 3);
   if (p.kind === 'barrel' && !p.exploded) {
     p.exploded = true;
@@ -70,31 +88,23 @@ world.onDestroy = (p, cause) => {
     });
   } else if (cause === 'crusher') {
     sparkBurst(effects, p.x, p.y);
+    playCoin(audio);
   } else {
     playCrack(audio);
   }
-  if (nearBall(p)) run.ballBreaks += 1;
-  if (cause === 'crusher') playCoin(audio);
 };
-
-function nearBall(thing) {
-  const bx = yard.ball.x, by = yard.ball.y;
-  const x = thing.x ?? (thing.a.x + thing.b.x) / 2;
-  const y = thing.y ?? (thing.a.y + thing.b.y) / 2;
-  return Math.hypot(x - bx, y - by) < 160;
-}
 
 world.onImpact = (p, speed) => {
   if (speed < 4) return;
   dustPuff(effects, p.x, p.y + p.r * 0.6);
   if (speed > 7) {
-    // one thud per particle per 150ms — substeps would otherwise drum
+    // One thud per particle per 150ms — substeps would otherwise drum.
     const now = performance.now();
     if (now - (p.lastImpact || 0) < 150) return;
     p.lastImpact = now;
     thudRing(effects, p.x, p.y + p.r);
     addShake(effects, Math.min(6, speed - 6));
-    playClunk(audio);
+    playThud(audio);
   }
 };
 
@@ -102,10 +112,16 @@ builder.onBuild = () => playClunk(audio);
 
 // ---- modes: build, launch, reset ----
 
+function worldMassOfParts() {
+  let m = 0;
+  for (const p of world.particles) if (!p.dead && !p.fixed && !p.structural) m += p.mass;
+  return Math.round(m);
+}
+
 function launch() {
   if (game.mode === 'run') return;
   game.snapshot = snapshotBlueprint(builder);
-  // mutate the one run object the world hooks already close over
+  // Mutate the one run object the world hooks already close over.
   Object.assign(run, createRunState(), {
     totalScrap: progress.totalScrap,
     launched: true,
@@ -120,12 +136,6 @@ function launch() {
   game.mode = 'run';
   playLaunch(audio);
   setModeUI();
-}
-
-function worldMassOfParts() {
-  let m = 0;
-  for (const p of world.particles) if (!p.dead && !p.fixed && !p.structural) m += p.mass;
-  return Math.round(m);
 }
 
 function resetToBuild() {
@@ -194,8 +204,24 @@ canvas.addEventListener('pointerup', (evt) => {
   builderPointerUp(builder, x, y);
 });
 
+// Keyboard shortcuts: L launch, R rebuild, Q quake ball, C contracts,
+// M sound, 1-9/0 pick a build tool. Same actions as the buttons.
+document.addEventListener('keydown', (evt) => {
+  const key = evt.key.toLowerCase();
+  if (key === 'l') launch();
+  else if (key === 'r') resetToBuild();
+  else if (key === 'q') quake();
+  else if (key === 'c') document.getElementById('btn-contracts').click();
+  else if (key === 'm') document.getElementById('btn-sound').click();
+  else if (/^[0-9]$/.test(key)) {
+    const idx = key === '0' ? 9 : Number(key) - 1;
+    const tool = TOOLS[idx];
+    if (tool) document.querySelector(`[data-tool="${tool.id}"]`)?.click();
+  }
+});
+
 function ensureAudio() {
-  // creating the context on a gesture keeps the browser's autoplay rules happy
+  // Creating the context on a gesture keeps the browser's autoplay rules happy.
   playClick(audio);
 }
 
@@ -246,7 +272,7 @@ function updateHUD() {
 function renderContracts() {
   const list = document.getElementById('contract-list');
   list.innerHTML = '';
-  const daily = dailyStatus(progress);
+  const daily = dailyStatus(progress, game);
   const dRow = document.createElement('div');
   dRow.className = 'contract daily' + (daily.done ? ' done' : '');
   dRow.innerHTML = `<b>${daily.name}</b><span>${daily.goal}</span><i>${daily.done ? 'DONE' : `${daily.made} / ${daily.target} · +$${daily.bonus}`}</i>`;
@@ -278,6 +304,7 @@ function drawStick(s) {
   ctx.lineTo(s.b.x, s.b.y);
   ctx.stroke();
   if (s.kind === 'spring') {
+    // A pale zig-zag down the spring's middle, so it reads as a coil.
     ctx.strokeStyle = '#fff3c4';
     ctx.lineWidth = 1.5;
     const mx = (s.a.x + s.b.x) / 2, my = (s.a.y + s.b.y) / 2;
@@ -288,6 +315,7 @@ function drawStick(s) {
     ctx.stroke();
   }
   if (s.mat === 'glass') {
+    // Glass catches the light: a faint white core over the pale pane.
     ctx.globalAlpha = 0.35;
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
@@ -299,104 +327,118 @@ function drawStick(s) {
   }
 }
 
-function drawParticle(p) {
+// One draw function per particle kind — the switch below is the only place
+// that decides which one a particle gets.
+
+function drawWheel(p) {
+  ctx.fillStyle = '#2b2b2b';
+  ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffc53d';
+  ctx.beginPath(); ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#f5f1e6';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const a = (world.time * 0.05 + (i * Math.PI * 2) / 3);
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x + Math.cos(a) * (p.r - 3), p.y + Math.sin(a) * (p.r - 3));
+  }
+  ctx.stroke();
+}
+
+function drawBalloon(p) {
+  const mat = MATERIALS[p.mat] || MATERIALS.balloon;
+  ctx.fillStyle = mat.color;
+  ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.beginPath(); ctx.arc(p.x - 7, p.y - 8, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = mat.edge;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(p.x, p.y + p.r); ctx.lineTo(p.x, p.y + p.r + 16); ctx.stroke();
+}
+
+function drawBarrel(p) {
+  const mat = MATERIALS[p.mat] || MATERIALS.barrel;
+  ctx.fillStyle = mat.color;
+  ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffc53d';
+  ctx.fillRect(p.x - p.r, p.y - 4, p.r * 2, 8);
+  ctx.fillStyle = '#1f2a33';
+  ctx.font = 'bold 11px Verdana, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('TNT', p.x, p.y + 4);
+}
+
+function drawRocket(p) {
+  const a = p.thrustAngle;
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(a + Math.PI / 2);
+  ctx.fillStyle = '#e8e4da';
+  ctx.beginPath();
+  ctx.moveTo(0, -14); ctx.lineTo(9, 8); ctx.lineTo(-9, 8); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#e5484d';
+  ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(5, -4); ctx.lineTo(-5, -4); ctx.closePath(); ctx.fill();
+  if (world.running && p.thrust) {
+    ctx.fillStyle = '#ff7a1a';
+    ctx.beginPath();
+    ctx.moveTo(-5, 8); ctx.lineTo(0, 8 + 12 + Math.random() * 10); ctx.lineTo(5, 8); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawBall(p) {
+  ctx.fillStyle = '#3a3a3a';
+  ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#5a5a5a';
+  ctx.beginPath(); ctx.arc(p.x - 8, p.y - 9, 9, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#ffc53d';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(p.x, p.y, p.r - 4, 0, Math.PI * 2); ctx.stroke();
+}
+
+function drawDrum(p) {
+  ctx.fillStyle = '#4c5a66';
+  ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#7d8a96';
+  for (let i = 0; i < 8; i++) {
+    const a = drumAngle + (i * Math.PI * 2) / 8;
+    ctx.beginPath();
+    ctx.moveTo(p.x + Math.cos(a) * (p.r - 6), p.y + Math.sin(a) * (p.r - 6));
+    ctx.lineTo(p.x + Math.cos(a) * (p.r + 8), p.y + Math.sin(a) * (p.r + 8));
+    ctx.lineTo(p.x + Math.cos(a + 0.3) * (p.r - 6), p.y + Math.sin(a + 0.3) * (p.r - 6));
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = '#1f2a33';
+  ctx.beginPath(); ctx.arc(p.x, p.y, 10, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawJoint(p) {
+  // A plain joint / crate corner: a dark bolt with a coloured centre.
   const mat = MATERIALS[p.mat] || MATERIALS.wood;
-  if (p.kind === 'wheel') {
-    ctx.fillStyle = '#2b2b2b';
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ffc53d';
-    ctx.beginPath(); ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#f5f1e6';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    for (let i = 0; i < 3; i++) {
-      const a = (world.time * 0.05 + (i * Math.PI * 2) / 3);
-      ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x + Math.cos(a) * (p.r - 3), p.y + Math.sin(a) * (p.r - 3));
-    }
-    ctx.stroke();
-    return;
-  }
-  if (p.kind === 'balloon') {
-    ctx.fillStyle = mat.color;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.beginPath(); ctx.arc(p.x - 7, p.y - 8, 6, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = mat.edge;
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(p.x, p.y + p.r); ctx.lineTo(p.x, p.y + p.r + 16); ctx.stroke();
-    return;
-  }
-  if (p.kind === 'barrel') {
-    ctx.fillStyle = mat.color;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ffc53d';
-    ctx.fillRect(p.x - p.r, p.y - 4, p.r * 2, 8);
-    ctx.fillStyle = '#1f2a33';
-    ctx.font = 'bold 11px Verdana, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('TNT', p.x, p.y + 4);
-    return;
-  }
-  if (p.kind === 'rocket') {
-    const a = p.thrustAngle;
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(a + Math.PI / 2);
-    ctx.fillStyle = '#e8e4da';
-    ctx.beginPath();
-    ctx.moveTo(0, -14); ctx.lineTo(9, 8); ctx.lineTo(-9, 8); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#e5484d';
-    ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(5, -4); ctx.lineTo(-5, -4); ctx.closePath(); ctx.fill();
-    if (world.running && p.thrust) {
-      ctx.fillStyle = '#ff7a1a';
-      ctx.beginPath();
-      ctx.moveTo(-5, 8); ctx.lineTo(0, 8 + 12 + Math.random() * 10); ctx.lineTo(5, 8); ctx.closePath(); ctx.fill();
-    }
-    ctx.restore();
-    return;
-  }
-  if (p.kind === 'ball') {
-    ctx.fillStyle = '#3a3a3a';
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#5a5a5a';
-    ctx.beginPath(); ctx.arc(p.x - 8, p.y - 9, 9, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ffc53d';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r - 4, 0, Math.PI * 2); ctx.stroke();
-    return;
-  }
-  if (p.kind === 'drum') {
-    ctx.fillStyle = '#4c5a66';
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#7d8a96';
-    for (let i = 0; i < 8; i++) {
-      const a = drumAngle + (i * Math.PI * 2) / 8;
-      ctx.beginPath();
-      ctx.moveTo(p.x + Math.cos(a) * (p.r - 6), p.y + Math.sin(a) * (p.r - 6));
-      ctx.lineTo(p.x + Math.cos(a) * (p.r + 8), p.y + Math.sin(a) * (p.r + 8));
-      ctx.lineTo(p.x + Math.cos(a + 0.3) * (p.r - 6), p.y + Math.sin(a + 0.3) * (p.r - 6));
-      ctx.closePath(); ctx.fill();
-    }
-    ctx.fillStyle = '#1f2a33';
-    ctx.beginPath(); ctx.arc(p.x, p.y, 10, 0, Math.PI * 2); ctx.fill();
-    return;
-  }
-  if (p.kind === 'anchor') return;
-  // plain joint / crate corner
   ctx.fillStyle = mat.edge;
   ctx.fillRect(p.x - 5, p.y - 5, 10, 10);
   ctx.fillStyle = mat.color;
   ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
 }
 
-function render() {
-  ctx.save();
-  ctx.translate(effects.shakeX, effects.shakeY);
-  // sky + ground, flat colours
+function drawParticle(p) {
+  if (p.kind === 'wheel') return drawWheel(p);
+  if (p.kind === 'balloon') return drawBalloon(p);
+  if (p.kind === 'barrel') return drawBarrel(p);
+  if (p.kind === 'rocket') return drawRocket(p);
+  if (p.kind === 'ball') return drawBall(p);
+  if (p.kind === 'drum') return drawDrum(p);
+  if (p.kind === 'anchor') return; // the crane mast is drawn in the scenery
+  return drawJoint(p);
+}
+
+// The yard itself: sky, distant warehouse silhouettes, zone labels, the
+// kicker wedge, the ground, the crusher housing and the crane mast + jib.
+function drawScenery() {
   ctx.fillStyle = COLORS.sky;
   ctx.fillRect(-20, -20, WORLD.width + 40, WORLD.height + 40);
-  // distant yard silhouettes: warehouse blocks with lit windows
+  // Distant yard silhouettes: warehouse blocks with lit windows.
   ctx.fillStyle = '#e8d3a8';
   ctx.fillRect(60, 560, 180, 180);
   ctx.fillRect(300, 600, 120, 140);
@@ -407,13 +449,13 @@ function render() {
   for (const [wx, wy] of [[90, 600], [140, 600], [190, 600], [90, 650], [140, 650], [330, 630], [370, 630]]) {
     ctx.fillRect(wx, wy, 16, 20);
   }
-  // zone labels on the ground
+  // Zone labels on the ground.
   ctx.font = 'bold 22px Verdana, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(93,69,38,0.55)';
   ctx.fillText('BUILD YARD', 395, WORLD.groundY + 34);
   ctx.fillText('LAUNCH RAMP', 880, WORLD.groundY + 34);
-  // kicker wedge that throws rigs airborne into the crusher
+  // Kicker wedge that throws rigs airborne into the crusher.
   ctx.fillStyle = COLORS.groundTop;
   ctx.beginPath();
   ctx.moveTo(940, WORLD.groundY);
@@ -427,20 +469,20 @@ function render() {
   ctx.lineTo(1000, WORLD.groundY - 36);
   ctx.lineTo(946, WORLD.groundY);
   ctx.closePath(); ctx.fill();
-  // ground, full width so the crusher sits on the same yard floor
+  // Ground, full width so the crusher sits on the same yard floor.
   ctx.fillStyle = COLORS.groundTop;
   ctx.fillRect(0, WORLD.groundY, WORLD.width, 60);
   ctx.fillStyle = COLORS.ground;
   ctx.fillRect(0, WORLD.groundY + 18, WORLD.width, 42);
   ctx.fillStyle = '#5d4526';
   ctx.fillRect(0, WORLD.groundY, WORLD.width, 4);
-  // crusher housing bar above the drums
+  // Crusher housing bar above the drums.
   ctx.fillStyle = '#3a4750';
   ctx.fillRect(1020, WORLD.groundY - 140, 230, 26);
   ctx.fillStyle = '#ffc53d';
   ctx.font = 'bold 16px Verdana, sans-serif';
   ctx.fillText('CRUSHER', 1135, WORLD.groundY - 122);
-  // crane mast + jib (the anchor hangs at 430,130)
+  // Crane mast + jib (the anchor hangs at 430,130).
   ctx.strokeStyle = '#3a4750';
   ctx.lineWidth = 10;
   ctx.beginPath(); ctx.moveTo(430, 130); ctx.lineTo(430, 16); ctx.stroke();
@@ -451,14 +493,13 @@ function render() {
   ctx.textAlign = 'left';
   ctx.fillText('CRANE', 500, 36);
   ctx.textAlign = 'center';
-  // rope from crane to ball
+  // Rope from crane to ball.
   ctx.strokeStyle = '#a68f4e';
   ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(yard.anchor.x, yard.anchor.y); ctx.lineTo(yard.ball.x, yard.ball.y); ctx.stroke();
-  // sticks then particles
-  for (const s of world.sticks) if (!s.dead) drawStick(s);
-  for (const p of world.particles) if (!p.dead) drawParticle(p);
-  // drag preview
+}
+
+function drawDragPreview() {
   if (builder.dragStart && builder.dragNow) {
     ctx.strokeStyle = 'rgba(255,122,26,0.9)';
     ctx.lineWidth = 5;
@@ -474,11 +515,36 @@ function render() {
     ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(builder.weldFirst.x, builder.weldFirst.y, 14, 0, Math.PI * 2); ctx.stroke();
   }
+}
+
+function render() {
+  ctx.save();
+  ctx.translate(effects.shakeX, effects.shakeY);
+  drawScenery();
+  // Sticks then particles, so joints sit on top of their beams.
+  for (const s of world.sticks) if (!s.dead) drawStick(s);
+  for (const p of world.particles) if (!p.dead) drawParticle(p);
+  drawDragPreview();
   drawEffects(ctx, effects);
   ctx.restore();
 }
 
 // ---- main loop ----
+
+// The contract flags the run frame reads: a tall stack that toppled, a rig
+// inside the crusher, a rig that flew over it. The collapse flag lives on
+// the RUN state — that is what the contracts read — and on the game object
+// for the scenes.
+function checkRunFlags() {
+  const counts = countWorld(game);
+  game.maxStack = Math.max(game.maxStack, counts.stackHeight);
+  if (game.maxStack >= 10 && counts.stackHeight <= game.maxStack - 4) {
+    game.collapsed = true;
+    run.collapsed = true;
+  }
+  game.inCrusher = world.particles.some((p) => !p.dead && !p.fixed && p.x > CRUSHER_BOX.x0 && p.x < CRUSHER_BOX.x1 && p.y > WORLD.groundY - CRUSHER_BOX.drop);
+  game.flewOverCrusher = game.flewOverCrusher || world.particles.some((p) => !p.dead && !p.fixed && p.x > 1000 && p.x < 1250 && p.y < WORLD.groundY - CRUSHER_BOX.drop);
+}
 
 let lastHud = 0;
 let lastContracts = 0;
@@ -493,15 +559,9 @@ function frame(now) {
           playGrind(audio);
         }
       },
-      onBoom: (x, y) => {},
       onFrame: () => {
         drumAngle += 0.12;
-        // flags the contracts read
-        const counts = countWorld(game);
-        game.maxStack = Math.max(game.maxStack, counts.stackHeight);
-        if (game.maxStack >= 10 && counts.stackHeight <= game.maxStack - 4) game.collapsed = true;
-        game.inCrusher = world.particles.some((p) => !p.dead && !p.fixed && p.x > 1030 && p.x < 1240 && p.y > WORLD.groundY - 260);
-        game.flewOverCrusher = game.flewOverCrusher || world.particles.some((p) => !p.dead && !p.fixed && p.x > 1000 && p.x < 1250 && p.y < WORLD.groundY - 260);
+        checkRunFlags();
       },
     });
   }
@@ -514,8 +574,13 @@ function frame(now) {
   if (now - lastContracts > 500) {
     lastContracts = now;
     const done = checkContracts(progress, game);
-    done.forEach((c, i) => {
-      floatText(effects, 640, 180 + i * 30, `CONTRACT DONE: ${c.name} +$${c.bonus}`, '#4caf6d');
+    done.forEach((c) => {
+      // Each completion takes the next free banner row — a later tick never
+      // reuses a row an earlier tick already filled.
+      const bannerY = 150 + game.announceSlot * 28;
+      game.announceSlot += 1;
+      floatText(effects, 640, bannerY, `CONTRACT DONE: ${c.name} +$${c.bonus}`, '#4caf6d');
+      cheerBurst(effects, 640, 150);
       playWin(audio);
     });
     renderContracts();

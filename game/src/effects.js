@@ -1,6 +1,10 @@
 // Salvage Yard — effects.js: dust, sparks, debris and floating score text.
 // No image assets: every effect is drawn from the palette, so the game stays
 // a handful of flat files and loads nothing over the network.
+//
+// One generic spawner sits underneath every named effect: a burst is a
+// count, a palette, a speed and a gravity, and the named effects are just
+// the yard's favourite recipes for it.
 
 export function createEffects() {
   return {
@@ -12,16 +16,30 @@ export function createEffects() {
   };
 }
 
+// The particle budget: effects are decoration, never a memory leak. When a
+// chain explosion floods the yard, the oldest sparks are dropped first.
+const MAX_PARTICLES = 600;
+
+function capParticles(effects) {
+  if (effects.particles.length > MAX_PARTICLES) {
+    effects.particles.splice(0, effects.particles.length - MAX_PARTICLES);
+  }
+}
+
+// The one spawner: n particles out of a point, in random directions, with
+// the given palette, speed, lift and gravity. Every effect below is a call
+// to this with different numbers.
 export function burst(effects, x, y, opts = {}) {
   const n = opts.count ?? 14;
   const colors = opts.colors ?? ['#ffc53d', '#ff7a1a', '#e5484d', '#8a6b45'];
+  const speed = opts.speed ?? 4;
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2;
-    const speed = (opts.speed ?? 4) * (0.4 + Math.random() * 0.8);
+    const v = speed * (0.4 + Math.random() * 0.8);
     effects.particles.push({
       x, y,
-      vx: Math.cos(a) * speed,
-      vy: Math.sin(a) * speed - (opts.up ?? 1.5),
+      vx: Math.cos(a) * v,
+      vy: Math.sin(a) * v - (opts.up ?? 1.5),
       life: 1,
       decay: 0.02 + Math.random() * 0.03,
       size: 2 + Math.random() * (opts.size ?? 4),
@@ -29,12 +47,15 @@ export function burst(effects, x, y, opts = {}) {
       gravity: opts.gravity ?? 0.25,
     });
   }
+  capParticles(effects);
 }
 
+// A soft brown puff for a landing or a break — dust, not fire.
 export function dustPuff(effects, x, y) {
   burst(effects, x, y, { count: 8, colors: ['#c9b18a', '#a8875e', '#8a6b45'], speed: 2, up: 0.5, size: 5, gravity: 0.05 });
 }
 
+// Hot white-yellow sparks for the crusher and for metal on metal.
 export function sparkBurst(effects, x, y) {
   burst(effects, x, y, { count: 18, colors: ['#ffc53d', '#ffffff', '#ff7a1a'], speed: 6, up: 2, size: 3, gravity: 0.3 });
 }
@@ -51,10 +72,26 @@ export function thudRing(effects, x, y) {
       color: '#c9b18a', gravity: 0.02,
     });
   }
+  capParticles(effects);
+}
+
+// A green-gold burst for a finished contract — a small celebration, not a boom.
+export function cheerBurst(effects, x, y) {
+  burst(effects, x, y, { count: 22, colors: ['#4caf6d', '#ffc53d', '#ffffff'], speed: 5, up: 3, size: 4, gravity: 0.18 });
 }
 
 export function floatText(effects, x, y, text, color = '#ffc53d') {
   effects.texts.push({ x, y, text, color, life: 1 });
+}
+
+// Empty the yard of every effect — used when the player clears the yard,
+// so old sparks and score text never outlive the rig that made them.
+export function clearEffects(effects) {
+  effects.particles = [];
+  effects.texts = [];
+  effects.shake = 0;
+  effects.shakeX = 0;
+  effects.shakeY = 0;
 }
 
 export function addShake(effects, amount) {

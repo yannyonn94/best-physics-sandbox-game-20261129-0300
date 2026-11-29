@@ -17,6 +17,7 @@
 
 - A hand-written verlet physics engine (`game/src/physics.js`) — particles, breakable sticks, static segments, circle collisions, impact damage, explosions. No external engine, no network.
 - Split source, one job per file: `config.js` (materials, contracts, ranks), `materials.js` (part factories), `builder.js` (build tools), `simulation.js` (yard, crusher, scoring), `contracts.js` (goals + ranks), `effects.js` (dust, sparks, floating text), `audio.js` (synthesized WebAudio sounds), `scenes.js` (staged screenshot scenes), `main.js` (loop, renderer, UI).
+- Keyboard shortcuts: L launch, R rebuild, Q quake ball, C contracts, M sound, 1–0 pick a build tool.
 - All sound is synthesized in the browser; all art is drawn flat on canvas. The game runs fully offline from static files.
 
 ## Play it
@@ -28,6 +29,18 @@ Serve `game/` with any static server and open `game/index.html` in desktop Chrom
 - **A — Bridgewright's Gambit:** build bridges from 6 materials, drive a cart across 12 spans. Specificity 6/10, surprise 4/10 — a known genre, no twist.
 - **B — Crate Quake:** earthquake warehouse, stack crates, wrecking ball, 9 materials, 14 quake levels. Specificity 7/10, surprise 5/10.
 - **C — Salvage Yard (WINNER):** build it, break it, sell the scrap — you get paid for destroying what you built. Specificity 9/10, surprise 9/10, numbers: 8 materials, 5 powered parts, 12 contracts, 3 zones, combo x8, 5 ranks.
+
+## Rebuild notes (fresh session, 29 Nov 2026)
+
+The first build was written before the bounty opened, so the entry was
+rewritten in full in a fresh session after opening — same concept, same
+yard, every source file restructured and re-verified. Fixes in this pass:
+Heavy Haul is now judged against its own 150kg target (the goal text and
+the test finally agree); the Tower of Scrap collapse flag now lives on the
+run state the contracts actually read; the crusher box, crane geometry and
+combo window are named constants shared by the simulation and the HUD;
+rebuilds are silent (no build sound on reset); the particle budget is
+capped so chain explosions cannot flood the yard.
 
 ## Entry
 

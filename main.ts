@@ -7,7 +7,7 @@
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -30,12 +30,30 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 
+// The game must be present and have its entry page, or the hand-in is
+// pointless: fail fast with the missing path named.
+function checkInputs() {
+  const required = ['game/index.html', 'game/src/main.js', 'screenshots'];
+  const missing = required.filter((rel) => !existsSync(join(repoRoot, rel)));
+  if (missing.length > 0) {
+    console.error(`main.ts: missing in the repository: ${missing.join(', ')}`);
+    process.exitCode = 1;
+    return false;
+  }
+  return true;
+}
+
+// Copy one tree, whole, into the output directory.
+function copyTree(rel: string) {
+  cpSync(join(repoRoot, rel), join(outDir, rel), { recursive: true });
+}
+
 function handIn() {
   mkdirSync(outDir, { recursive: true });
-  cpSync(join(repoRoot, 'game'), join(outDir, 'game'), { recursive: true });
+  copyTree('game');
   mkdirSync(join(outDir, 'screenshots'), { recursive: true });
   if (existsSync(join(repoRoot, 'screenshots'))) {
-    cpSync(join(repoRoot, 'screenshots'), join(outDir, 'screenshots'), { recursive: true });
+    copyTree('screenshots');
   }
   try {
     writeFileSync(join(outDir, 'dossier.json'), buildDossier(outDir, caps));
@@ -46,22 +64,9 @@ function handIn() {
     process.exitCode = 1;
     return;
   }
-  console.log(`main.ts: wrote ${outDir}/dossier.json (game/ + screenshots/ copied)`);
-}
-
-// The game must be present and have its entry page, or the hand-in is
-// pointless: fail fast with the missing path named.
-function checkInputs() {
-  const missing = [];
-  for (const rel of ['game/index.html', 'game/src/main.js', 'screenshots']) {
-    if (!existsSync(join(repoRoot, rel))) missing.push(rel);
-  }
-  if (missing.length > 0) {
-    console.error(`main.ts: missing in the repository: ${missing.join(', ')}`);
-    process.exitCode = 1;
-    return false;
-  }
-  return true;
+  const shots = readdirSync(join(outDir, 'screenshots')).filter((f) => !f.startsWith('.'));
+  const gameFiles = readdirSync(join(outDir, 'game'), { recursive: true });
+  console.log(`main.ts: wrote ${outDir}/dossier.json (game/ ${gameFiles.length} entries + ${shots.length} screenshots copied)`);
 }
 
 if (checkInputs()) handIn();

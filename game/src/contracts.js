@@ -1,8 +1,12 @@
 // Salvage Yard — contracts.js: goals beyond free play. 12 salvage contracts,
 // a daily contract, 5 yard ranks, and the combo multiplier that makes every
 // chain break pay more than the last.
+//
+// Checks are a data table, not a chain of ifs: each row names the contract
+// and the live value it watches, so the panel, the progress text and the
+// completion test can never disagree about what a contract means.
 
-import { CONTRACTS, DAILY_CONTRACTS, RANKS, dailyContractFor } from './config.js';
+import { CONTRACTS, DAILY_CONTRACTS, RANKS, WORLD, dailyContractFor } from './config.js';
 
 export function createProgress() {
   return {
@@ -24,53 +28,12 @@ export function rankFor(totalScrap) {
   return { index: idx, rank: RANKS[idx], next: RANKS[idx + 1] ?? null };
 }
 
-// Check every contract against the live game state. Returns the contracts
-// that were completed by this check, so the game can celebrate them.
-export function checkContracts(progress, game) {
-  const completed = [];
-  const s = game.run;
-  const world = game.world;
-  const counts = countWorld(game);
-  const checks = {
-    'first-scrap': () => progress.totalScrap >= 100,
-    'chain-reaction': () => s.bestCombo >= 4,
-    'heavy-haul': () => s.launchMass >= 400 && game.inCrusher,
-    'balloonist': () => s.balloonHigh,
-    'rocket-science': () => s.rocketDistance >= 500,
-    'six-wheels': () => counts.wheels >= 6 && s.launched,
-    'barrel-bomb': () => s.barrelsExploded >= 3,
-    'glass-house': () => s.glassScrap >= 200,
-    'tower-of-scrap': () => counts.stackHeight >= 10 && s.collapsed,
-    'wrecking-crew': () => s.ballBreaks >= 8,
-    'steel-giant': () => counts.steelBeams >= 20,
-    'scrap-king': () => progress.totalScrap >= 5000,
-  };
-  for (const c of CONTRACTS) {
-    if (progress.done.has(c.id)) continue;
-    if (checks[c.id] && checks[c.id]()) {
-      progress.done.add(c.id);
-      progress.totalScrap += c.bonus;
-      completed.push(c);
-    }
-  }
-  // Daily contract, from today's date.
-  const daily = dailyContractFor(new Date());
-  if (!progress.dailyDone) {
-    const dailyChecks = {
-      'daily-smash': () => progress.dailyBreaks >= 30,
-      'daily-rich': () => progress.dailyScrap >= 800,
-      'daily-chain': () => s.bestCombo >= 6,
-      'daily-air': () => game.flewOverCrusher,
-    };
-    if (dailyChecks[daily.id] && dailyChecks[daily.id]()) {
-      progress.dailyDone = true;
-      progress.totalScrap += daily.bonus;
-      completed.push(daily);
-    }
-  }
-  const r = rankFor(progress.totalScrap);
-  progress.rankIndex = r.index;
-  return completed;
+// The next rank and how much scrap is still missing for it — the HUD's
+// "next rank" line reads this, so the climb always shows a number.
+export function nextRank(totalScrap) {
+  const r = rankFor(totalScrap);
+  if (!r.next) return { rank: null, missing: 0, done: true };
+  return { rank: r.next, missing: r.next.at - totalScrap, done: false };
 }
 
 // Count what the yard holds right now: wheels, steel beams, stack height.
@@ -91,41 +54,101 @@ export function countWorld(game) {
   for (const s of world.sticks) {
     if (!s.dead && s.mat === 'steel') steelBeams++;
   }
-  // stack height: how many part-layers stand between the ground and the top
-  const stackHeight = topY === Infinity ? 0 : Math.max(0, Math.round((740 - topY) / 46));
+  // Stack height: how many part-layers stand between the ground and the top
+  // particle, one crate-height (46px) per layer.
+  const stackHeight = topY === Infinity ? 0 : Math.max(0, Math.round((WORLD.groundY - topY) / 46));
   return { wheels, steelBeams, stackHeight, parts };
 }
 
+// The live value each contract watches, from the run state + the yard.
+// This is the single source of truth: the completion test, the progress
+// text and the panel all read these numbers.
+export function contractValues(progress, game) {
+  const counts = countWorld(game);
+  const s = game.run;
+  return {
+    'first-scrap': progress.totalScrap,
+    'chain-reaction': s.bestCombo,
+    'heavy-haul': s.launchMass,
+    'balloonist': s.balloonHigh ? 1 : 0,
+    'rocket-science': s.rocketDistance,
+    'six-wheels': counts.wheels,
+    'barrel-bomb': s.barrelsExploded,
+    'glass-house': s.glassScrap,
+    'tower-of-scrap': counts.stackHeight,
+    'wrecking-crew': s.ballBreaks,
+    'steel-giant': counts.steelBeams,
+    'scrap-king': progress.totalScrap,
+  };
+}
+
+// The extra conditions a plain number cannot express: a contract that
+// needs a moment, not just a value — a heavy rig that actually reached the
+// crusher, a tall stack that actually toppled, a six-wheel rig that was
+// actually launched.
+function contractGates(progress, game) {
+  const s = game.run;
+  return {
+    'heavy-haul': () => game.inCrusher,
+    'six-wheels': () => s.launched,
+    'tower-of-scrap': () => s.collapsed,
+    'balloonist': () => s.balloonHigh,
+  };
+}
+
+// Check every contract against the live game state. Returns the contracts
+// that were completed by this check, so the game can celebrate them.
+// Heavy Haul is judged against its own target (150kg in the crusher), not
+// a hidden bigger number — the goal text and the test must match.
+export function checkContracts(progress, game) {
+  const completed = [];
+  const values = contractValues(progress, game);
+  const gates = contractGates(progress, game);
+  for (const c of CONTRACTS) {
+    if (progress.done.has(c.id)) continue;
+    const gate = gates[c.id];
+    if (gate && !gate()) continue;
+    if ((values[c.id] ?? 0) >= c.target) {
+      progress.done.add(c.id);
+      progress.totalScrap += c.bonus;
+      completed.push(c);
+    }
+  }
+  // Daily contract, from today's date.
+  const daily = dailyContractFor(new Date());
+  if (!progress.dailyDone) {
+    const dailyValues = {
+      'daily-smash': progress.dailyBreaks,
+      'daily-rich': progress.dailyScrap,
+      'daily-chain': game.run.bestCombo,
+      'daily-air': game.flewOverCrusher ? 1 : 0,
+    };
+    if ((dailyValues[daily.id] ?? 0) >= daily.target) {
+      progress.dailyDone = true;
+      progress.totalScrap += daily.bonus;
+      completed.push(daily);
+    }
+  }
+  const r = rankFor(progress.totalScrap);
+  progress.rankIndex = r.index;
+  return completed;
+}
+
 // The daily contract for today, with its live progress attached.
-export function dailyStatus(progress) {
+export function dailyStatus(progress, game) {
   const daily = dailyContractFor(new Date());
   const made = {
     'daily-smash': progress.dailyBreaks,
     'daily-rich': progress.dailyScrap,
-    'daily-chain': 0,
-    'daily-air': 0,
+    'daily-chain': game ? game.run.bestCombo : 0,
+    'daily-air': game && game.flewOverCrusher ? 1 : 0,
   };
   return { ...daily, made: made[daily.id] ?? 0, done: progress.dailyDone };
 }
 
 // One-line progress text for a contract, shown in the contracts panel.
 export function contractProgressText(contract, progress, game) {
-  const counts = countWorld(game);
-  const s = game.run;
-  const values = {
-    'first-scrap': progress.totalScrap,
-    'chain-reaction': s.bestCombo,
-    'heavy-haul': Math.round(s.launchMass),
-    'balloonist': s.balloonHigh ? 1 : 0,
-    'rocket-science': Math.round(s.rocketDistance),
-    'six-wheels': counts.wheels,
-    'barrel-bomb': s.barrelsExploded,
-    'glass-house': Math.round(s.glassScrap),
-    'tower-of-scrap': counts.stackHeight,
-    'wrecking-crew': s.ballBreaks,
-    'steel-giant': counts.steelBeams,
-    'scrap-king': progress.totalScrap,
-  };
+  const values = contractValues(progress, game);
   const made = values[contract.id] ?? 0;
   return `${Math.min(made, contract.target)} / ${contract.target}`;
 }

@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Salvage Yard — a physics sandbox where you build a rig, break it, and sell the scrap. 8 materials, 5 powered parts, 12 contracts, combo up to x8.">
+<meta name="theme-color" content="#1f2a33">
 <title>Salvage Yard — Build it, break it, sell the scrap</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -32,7 +34,7 @@
   <div id="stage">
     <canvas id="game" width="1280" height="800"></canvas>
     <p id="hint">Drag to lay a wood plank</p>
-    <p id="keys">Mouse: build with the toolbar · LAUNCH to run the physics · drag the wrecking ball in a run to aim it · QUAKE swings the ball</p>
+    <p id="keys">Mouse: build with the toolbar · LAUNCH to run the physics · drag the wrecking ball in a run to aim it · QUAKE swings the ball · Keys: L launch, R rebuild, Q quake, C contracts, M sound, 1–0 pick a tool</p>
   </div>
   <aside id="contracts" aria-label="Salvage contracts">
     <h2>Salvage Contracts</h2>
@@ -43,6 +45,7 @@
 <footer>
   <p>Salvage Yard — an original physics sandbox. 8 materials, 5 powered parts, 12 contracts, combo up to x8, 5 ranks. Built with a hand-written verlet physics engine; no network, no libraries.</p>
 </footer>
+<noscript><p class="noscript">Salvage Yard needs JavaScript to run its physics sandbox.</p></noscript>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

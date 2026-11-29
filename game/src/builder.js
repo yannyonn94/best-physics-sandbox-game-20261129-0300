@@ -1,30 +1,36 @@
 // Salvage Yard — builder.js: build mode. Pick a tool, click or drag on the
 // canvas, and the yard builds. Drag draws a beam; a click drops a part;
 // weld joins two points; delete removes a whole part.
+//
+// Tools are a registry, not a chain of ifs: each entry names its input mode
+// (drag / click / weld / delete) and the factory that makes its part, so
+// adding a part means adding one row, never touching the pointer code.
 
 import { nearestParticle, pinParticle } from './physics.js';
 import {
   makeBeam, makeSpring, makeWheel, makeCrate, makeBarrel,
-  makeBalloon, makeRocket, weldParticles, removePart,
+  makeBalloon, makeRocket, weldParticles, removePart, buildPartByKind,
 } from './materials.js';
 
+// The registry: id, label, hint, input mode, and the factory for click tools.
 export const TOOLS = [
-  { id: 'wood',   label: 'Wood',    hint: 'Drag to lay a wood plank' },
-  { id: 'steel',  label: 'Steel',   hint: 'Drag to lay a steel beam' },
-  { id: 'glass',  label: 'Glass',   hint: 'Drag to lay a glass pane — fragile, pays best' },
-  { id: 'rope',   label: 'Rope',    hint: 'Drag to string a rope between two points' },
-  { id: 'spring', label: 'Spring',  hint: 'Drag to place a bouncy spring' },
-  { id: 'wheel',  label: 'Wheel',   hint: 'Click to drop a driving wheel' },
-  { id: 'crate',  label: 'Crate',   hint: 'Click to drop a crate' },
-  { id: 'barrel', label: 'Barrel',  hint: 'Click to drop a powder barrel — it explodes' },
-  { id: 'balloon',label: 'Balloon', hint: 'Click to tie on a lifting balloon' },
-  { id: 'rocket', label: 'Rocket',  hint: 'Click to bolt on a rocket' },
-  { id: 'weld',   label: 'Weld',    hint: 'Click two points to weld them together' },
-  { id: 'delete', label: 'Delete',  hint: 'Click a part to scrap it from the yard' },
+  { id: 'wood',   label: 'Wood',    hint: 'Drag to lay a wood plank',                    mode: 'drag' },
+  { id: 'steel',  label: 'Steel',   hint: 'Drag to lay a steel beam',                    mode: 'drag' },
+  { id: 'glass',  label: 'Glass',   hint: 'Drag to lay a glass pane — fragile, pays best', mode: 'drag' },
+  { id: 'rope',   label: 'Rope',    hint: 'Drag to string a rope between two points',    mode: 'drag' },
+  { id: 'spring', label: 'Spring',  hint: 'Drag to place a bouncy spring',               mode: 'drag' },
+  { id: 'wheel',  label: 'Wheel',   hint: 'Click to drop a driving wheel',               mode: 'click', make: makeWheel },
+  { id: 'crate',  label: 'Crate',   hint: 'Click to drop a crate',                       mode: 'click', make: makeCrate },
+  { id: 'barrel', label: 'Barrel',  hint: 'Click to drop a powder barrel — it explodes', mode: 'click', make: makeBarrel },
+  { id: 'balloon',label: 'Balloon', hint: 'Click to tie on a lifting balloon',            mode: 'click', make: makeBalloon },
+  { id: 'rocket', label: 'Rocket',  hint: 'Click to bolt on a rocket',                    mode: 'click', make: makeRocket },
+  { id: 'weld',   label: 'Weld',    hint: 'Click two points to weld them together',       mode: 'weld' },
+  { id: 'delete', label: 'Delete',  hint: 'Click a part to scrap it from the yard',       mode: 'delete' },
 ];
 
-const DRAG_TOOLS = new Set(['wood', 'steel', 'glass', 'rope', 'spring']);
-const CLICK_TOOLS = new Set(['wheel', 'crate', 'barrel', 'balloon', 'rocket']);
+export function toolById(toolId) {
+  return TOOLS.find((t) => t.id === toolId) ?? TOOLS[0];
+}
 
 export function createBuilder(world) {
   return {
@@ -45,28 +51,32 @@ export function setTool(builder, toolId) {
   builder.weldFirst = null;
 }
 
+// Pin every particle of a freshly built part: the yard is frozen while the
+// player builds, and only LAUNCH sets it moving.
+function pinPart(part) {
+  for (const p of part.particles) pinParticle(p, true);
+}
+
+function recordBuild(builder, part, kind) {
+  pinPart(part);
+  builder.blueprint.push(part);
+  if (builder.onBuild) builder.onBuild(kind);
+}
+
 export function builderPointerDown(builder, x, y) {
-  const { world, tool } = builder;
-  if (DRAG_TOOLS.has(tool)) {
+  const { world } = builder;
+  const tool = toolById(builder.tool);
+  if (tool.mode === 'drag') {
     builder.dragStart = { x, y };
     builder.dragNow = { x, y };
     return;
   }
-  if (CLICK_TOOLS.has(tool)) {
-    let part = null;
-    if (tool === 'wheel') part = makeWheel(world, x, y);
-    if (tool === 'crate') part = makeCrate(world, x, y);
-    if (tool === 'barrel') part = makeBarrel(world, x, y);
-    if (tool === 'balloon') part = makeBalloon(world, x, y);
-    if (tool === 'rocket') part = makeRocket(world, x, y);
-    if (part) {
-      for (const p of part.particles) pinParticle(p, true);
-      builder.blueprint.push(part);
-      if (builder.onBuild) builder.onBuild(tool);
-    }
+  if (tool.mode === 'click') {
+    const part = tool.make(world, x, y);
+    if (part) recordBuild(builder, part, tool.id);
     return;
   }
-  if (tool === 'weld') {
+  if (tool.mode === 'weld') {
     const p = nearestParticle(world, x, y, 34);
     if (!p) return;
     if (!builder.weldFirst) {
@@ -81,7 +91,7 @@ export function builderPointerDown(builder, x, y) {
     builder.weldFirst = null;
     return;
   }
-  if (tool === 'delete') {
+  if (tool.mode === 'delete') {
     const p = nearestParticle(world, x, y, 40);
     if (p && p.group) removePart(world, p.group);
   }
@@ -92,21 +102,18 @@ export function builderPointerMove(builder, x, y) {
 }
 
 export function builderPointerUp(builder, x, y) {
-  const { world, tool } = builder;
+  const { world } = builder;
   if (!builder.dragStart) return;
   const { x: x1, y: y1 } = builder.dragStart;
   const len = Math.hypot(x - x1, y - y1);
   builder.dragStart = null;
   builder.dragNow = null;
-  if (len < 12) return;
-  let part = null;
-  if (tool === 'spring') part = makeSpring(world, x1, y1, x, y);
-  else part = makeBeam(world, x1, y1, x, y, tool);
-  if (part) {
-    for (const p of part.particles) pinParticle(p, true);
-    builder.blueprint.push(part);
-    if (builder.onBuild) builder.onBuild(tool);
-  }
+  if (len < 12) return; // a tap is not a beam — ignore accidental drags
+  const tool = toolById(builder.tool);
+  const part = tool.id === 'spring'
+    ? makeSpring(world, x1, y1, x, y)
+    : makeBeam(world, x1, y1, x, y, tool.id);
+  if (part) recordBuild(builder, part, tool.id);
 }
 
 // Freeze the yard for building: every part pinned in place.
@@ -119,7 +126,8 @@ export function releaseYard(builder) {
   for (const p of builder.world.particles) pinParticle(p, false);
 }
 
-// Clear every player part, keeping the yard's own structures (crane, ball).
+// Clear every player part, keeping the yard's own structures (crane, ball,
+// drums) — those are structural, never pinned player parts.
 export function clearYard(builder) {
   for (const p of [...builder.world.particles]) {
     if (!p.fixed || p.structural) continue;
@@ -157,18 +165,12 @@ export function snapshotBlueprint(builder) {
   return snap;
 }
 
-// Rebuild the yard from the blueprint snapshot taken at launch.
+// Rebuild the yard from the blueprint snapshot taken at launch. Quietly:
+// a reset is not a new build, so no build sound and no onBuild callback.
 export function rebuildFromBlueprint(builder, snapshot) {
   clearYard(builder);
   for (const entry of snapshot) {
-    let part = null;
-    if (entry.kind === 'crate') part = makeCrate(builder.world, entry.x, entry.y, entry.size || 46);
-    else if (entry.kind === 'wheel') part = makeWheel(builder.world, entry.x, entry.y);
-    else if (entry.kind === 'barrel') part = makeBarrel(builder.world, entry.x, entry.y);
-    else if (entry.kind === 'balloon') part = makeBalloon(builder.world, entry.x, entry.y);
-    else if (entry.kind === 'rocket') part = makeRocket(builder.world, entry.x, entry.y);
-    else if (entry.kind === 'spring') part = makeSpring(builder.world, entry.x1, entry.y1, entry.x2, entry.y2);
-    else if (entry.x1 !== undefined) part = makeBeam(builder.world, entry.x1, entry.y1, entry.x2, entry.y2, entry.kind);
+    const part = buildPartByKind(builder.world, entry);
     if (!part) continue;
     for (const p of part.particles) pinParticle(p, true);
     builder.blueprint.push(part);
