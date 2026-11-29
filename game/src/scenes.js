@@ -12,7 +12,7 @@ import { WORLD } from './config.js';
 import { pinParticle } from './physics.js';
 import {
   makeBeam, makeCrate, makeBarrel, makeWheel, makeBalloon,
-  makeRocket, makeSpring,
+  makeRocket, makeSpring, makeAnvil, makeSkyBalloon, makeGlider,
 } from './materials.js';
 import { swingWreckingBall } from './simulation.js';
 
@@ -25,6 +25,12 @@ const RIG_FACTORIES = {
   balloon: makeBalloon,
   rocket: makeRocket,
   spring: makeSpring,
+  anvil: makeAnvil,
+  skyballoon: makeSkyBalloon,
+  glider: makeGlider,
+  // Rope is a beam of rope material: the scene row carries no kind, so the
+  // wrapper supplies it.
+  rope: (world, x1, y1, x2, y2) => makeBeam(world, x1, y1, x2, y2, 'rope'),
 };
 
 function pinAll(part) {
@@ -143,18 +149,72 @@ export function sceneYard(game) {
   game.world.running = false;
 }
 
+// A storm rig mid-flight: sky balloons hauling a crate, a glider streaking
+// sideways, an anvil holding the launch frame down. The new-parts shot —
+// every top-up part visible in one frame, in motion.
+export function sceneStorm(game) {
+  const g = WORLD.groundY;
+  placeRig(game, [
+    ['beam', [300, g - 40, 470, g - 40, 'steel'], true],
+    ['beam', [300, g - 40, 300, g - 120, 'steel'], true],
+    ['beam', [470, g - 40, 470, g - 120, 'steel'], true],
+    ['anvil', [300, g - 22], true],
+    ['anvil', [470, g - 22], true],
+    ['crate', [385, g - 150], false],
+    ['balloon', [350, g - 210], false],
+    ['skyballoon', [385, g - 250], false],
+    ['balloon', [420, g - 210], false],
+    ['glider', [520, g - 180], false],
+    ['rocket', [300, g - 160], false],
+    ['spring', [470, g - 120, 520, g - 180], false],
+  ]);
+  showRunStats(game, { scrap: 1870, combo: 4, launchMass: 260 });
+  game.world.running = true;
+}
+
+// A rope suspension bridge strung between two crate towers, an anvil as the
+// counterweight on one end and a glider parked on the deck. The blueprint
+// shot — a rig worth saving, built from the parts the player can keep.
+export function sceneBridge(game) {
+  const g = WORLD.groundY;
+  placeRig(game, [
+    ['crate', [420, g - 23], true],
+    ['crate', [420, g - 69], true],
+    ['crate', [860, g - 23], true],
+    ['crate', [860, g - 69], true],
+    ['beam', [397, g - 92, 443, g - 92, 'wood'], true],
+    ['beam', [837, g - 92, 883, g - 92, 'wood'], true],
+    ['rope', [420, g - 92, 540, g - 60], true],
+    ['rope', [540, g - 60, 640, g - 60], true],
+    ['rope', [640, g - 60, 760, g - 60], true],
+    ['rope', [760, g - 60, 860, g - 92], true],
+    ['beam', [540, g - 60, 640, g - 60, 'wood'], true],
+    ['beam', [640, g - 60, 760, g - 60, 'wood'], true],
+    ['anvil', [420, g - 130], true],
+    ['glider', [640, g - 90], true],
+    ['balloon', [700, g - 160], false],
+    ['crate', [590, g - 83], true],
+  ]);
+  showRunStats(game, { scrap: 2210, combo: 3, launchMass: 0 });
+  game.world.running = false;
+}
+
 export const SCENES = {
   crash: sceneCrash,
   build: sceneBuild,
   crusher: sceneCrusher,
   yard: sceneYard,
+  storm: sceneStorm,
+  bridge: sceneBridge,
 };
 
-// One-line titles for the four staged scenes, for the dossier and the
+// One-line titles for the six staged scenes, for the dossier and the
 // screenshot captions: what the judge sees in each shot, in one breath.
 export const SCENE_TITLES = {
   crash: 'Wrecking ball mid-swing through a crate tower',
   build: 'Half-built rocket cart on the ramp, toolbar open',
   crusher: 'Rig being eaten by the crusher drums, combo x6',
   yard: 'Full yard at a glance, contracts panel open',
+  storm: 'Sky balloons hauling a crate while a glider streaks sideways',
+  bridge: 'Rope suspension bridge with an anvil counterweight, rig worth saving',
 };

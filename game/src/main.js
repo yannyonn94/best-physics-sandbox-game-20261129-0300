@@ -1,7 +1,8 @@
 // Salvage Yard — main.js: the game loop, the renderer, and all the wiring.
 // Build in the yard, launch the rig down the ramp, and sell the scrap the
-// crusher and the wrecking ball make of it. 8 materials, 5 powered parts,
-// 12 contracts, a daily contract, combo x8, 5 ranks.
+// crusher and the wrecking ball make of it. 11 materials, 7 powered parts,
+// 18 contracts, a daily contract, combo x8, 5 ranks — plus blueprints to
+// save a rig, three challenge modes, undo/redo, and a local leaderboard.
 //
 // Layout: scoring hooks first (the world calls back into the game), then
 // modes (build / launch / reset), input, toolbar + buttons, HUD + contracts,
@@ -15,6 +16,10 @@ import { createProgress, checkContracts, countWorld, contractProgressText, contr
 import { createEffects, burst, dustPuff, sparkBurst, floatText, addShake, updateEffects, drawEffects, thudRing, cheerBurst } from './effects.js';
 import { createAudio, playClick, playClunk, playCrack, playBoom, playCoin, playLaunch, playWin, playGrind, playThud, toggleSound } from './audio.js';
 import { SCENES } from './scenes.js';
+import { createBlueprintStore, saveBlueprint, loadBlueprint, latestBlueprint, applyBlueprint, blueprintCount, describeBlueprint } from './blueprints.js';
+import { createModeState, setMode, nextModeId, startModeRun, endModeRun, tickMode, modeStatusText, modeRunScore, modeVerdictText } from './modes.js';
+import { createLeaderboard, recordScore, bestScore, boardLines, isBankableRun, runNoteFor } from './leaderboard.js';
+import { createHistory, pushHistory, undoBuild, redoBuild, historyStatusText, checkpointBefore } from './history.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -40,6 +45,18 @@ const game = {
   lastGrindSound: 0,
   announceSlot: 0, // next free row for a CONTRACT DONE banner, so two ticks never share one
 };
+
+// ---- top-up systems: blueprints, challenge modes, undo/redo, leaderboard ----
+// All four are plain state objects built once here and closed over by the
+// panel + the keyboard below. None of them touches the physics loop.
+const blueprintStore = createBlueprintStore();
+const modeState = createModeState();
+const buildHistory = createHistory();
+const leaderboard = createLeaderboard();
+game.blueprintStore = blueprintStore;
+game.modeState = modeState;
+game.buildHistory = buildHistory;
+game.leaderboard = leaderboard;
 
 let drumAngle = 0;
 
@@ -134,12 +151,14 @@ function launch() {
   releaseYard(builder);
   world.running = true;
   game.mode = 'run';
+  startModeRun(modeState, performance.now());
   playLaunch(audio);
   setModeUI();
 }
 
 function resetToBuild() {
   world.running = false;
+  endModeRun(modeState, performance.now());
   game.mode = 'build';
   rebuildFromBlueprint(builder, game.snapshot);
   freezeYard(builder);
@@ -180,6 +199,9 @@ canvas.addEventListener('pointerdown', (evt) => {
     }
     return;
   }
+  // Checkpoint BEFORE the build changes the yard, so U can undo this drag
+  // or click in one step. A drag's pointerdown fires once per drag.
+  checkpointBefore(buildHistory, builder, snapshotBlueprint);
   builderPointerDown(builder, x, y);
 });
 
@@ -213,6 +235,12 @@ document.addEventListener('keydown', (evt) => {
   else if (key === 'q') quake();
   else if (key === 'c') document.getElementById('btn-contracts').click();
   else if (key === 'm') document.getElementById('btn-sound').click();
+  else if (key === 'b') saveCurrentBlueprint();
+  else if (key === 'n') loadLatestBlueprint();
+  else if (key === 'u') undoBuildStep();
+  else if (key === 'y') redoBuildStep();
+  else if (key === 't') cycleChallengeMode();
+  else if (key === 'p') bankRunScore();
   else if (/^[0-9]$/.test(key)) {
     const idx = key === '0' ? 9 : Number(key) - 1;
     const tool = TOOLS[idx];
@@ -247,7 +275,7 @@ toolbar.querySelector('[data-tool="wood"]').classList.add('active');
 document.getElementById('btn-launch').addEventListener('click', launch);
 document.getElementById('btn-reset').addEventListener('click', resetToBuild);
 document.getElementById('btn-quake').addEventListener('click', quake);
-document.getElementById('btn-clear').addEventListener('click', () => { clearYard(builder); playClick(audio); });
+document.getElementById('btn-clear').addEventListener('click', () => { checkpointBefore(buildHistory, builder, snapshotBlueprint); clearYard(builder); playClick(audio); });
 document.getElementById('btn-sound').addEventListener('click', (evt) => {
   const on = toggleSound(audio);
   evt.currentTarget.textContent = on ? 'SOUND ON' : 'SOUND OFF';
@@ -427,6 +455,8 @@ function drawParticle(p) {
   if (p.kind === 'balloon') return drawBalloon(p);
   if (p.kind === 'barrel') return drawBarrel(p);
   if (p.kind === 'rocket') return drawRocket(p);
+  if (p.kind === 'skyballoon') return drawBalloon(p);
+  if (p.kind === 'glider') return drawRocket(p);
   if (p.kind === 'ball') return drawBall(p);
   if (p.kind === 'drum') return drawDrum(p);
   if (p.kind === 'anchor') return; // the crane mast is drawn in the scenery
@@ -573,6 +603,27 @@ function frame(now) {
   }
   if (now - lastContracts > 500) {
     lastContracts = now;
+    const modeEvents = tickMode(modeState, game, now);
+    for (const ev of modeEvents) {
+      if (ev.type === 'attack-done') {
+        floatText(effects, 640, 150, modeVerdictText(modeState, game), '#4caf6d');
+        cheerBurst(effects, 640, 150);
+        playWin(audio);
+        bankRunScore();
+      } else if (ev.type === 'chain-link') {
+        floatText(effects, 640, 150, `CHAIN x${ev.streak}: ${ev.contract}`, '#4caf6d');
+        playCoin(audio);
+      } else if (ev.type === 'chain-broken') {
+        floatText(effects, 640, 150, `CHAIN BROKEN AT x${ev.streak}`, '#e5484d');
+        playCrack(audio);
+      } else if (ev.type === 'chain-won') {
+        floatText(effects, 640, 150, 'CHAIN COMPLETE!', '#4caf6d');
+        cheerBurst(effects, 640, 150);
+        playWin(audio);
+        bankRunScore();
+      }
+    }
+    refreshTopUpPanel();
     const done = checkContracts(progress, game);
     done.forEach((c) => {
       // Each completion takes the next free banner row — a later tick never
@@ -588,7 +639,150 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-// ---- staged screenshot scenes (?scene=crash|build|crusher|yard) ----
+// ---- top-up actions: blueprints, undo/redo, modes, leaderboard ----
+// Each one is a small verb the keyboard and the panel both call, so a key
+// and a button can never disagree about what an action does.
+
+function saveCurrentBlueprint() {
+  if (game.mode === 'run') return;
+  const snap = snapshotBlueprint(builder);
+  if (snap.length === 0) {
+    floatText(effects, 640, 120, 'NOTHING TO SAVE — BUILD A RIG FIRST', '#e5484d');
+    return;
+  }
+  const name = window.prompt('Name this rig:', `Rig ${blueprintStore.saved.length + 1}`);
+  if (name === null) return;
+  const res = saveBlueprint(blueprintStore, name, snap);
+  if (res.ok) {
+    floatText(effects, 640, 120, `RIG SAVED: ${res.name} (${res.parts} parts)`, '#4caf6d');
+    playCoin(audio);
+  }
+  refreshTopUpPanel();
+}
+
+function loadLatestBlueprint() {
+  if (game.mode === 'run') return;
+  checkpointBefore(buildHistory, builder, snapshotBlueprint);
+  const name = latestBlueprint(blueprintStore);
+  const res = loadBlueprint(blueprintStore, name);
+  if (!res.ok) {
+    floatText(effects, 640, 120, res.reason.toUpperCase(), '#e5484d');
+    return;
+  }
+  const placed = applyBlueprint(builder, res.entries);
+  floatText(effects, 640, 120, `LOADED ${res.name} — ${placed.placed} parts`, '#4caf6d');
+  playClick(audio);
+  refreshTopUpPanel();
+}
+
+function undoBuildStep() {
+  if (game.mode === 'run') return;
+  const snap = undoBuild(buildHistory, builder, snapshotBlueprint, rebuildFromBlueprint);
+  if (snap === null) {
+    floatText(effects, 640, 120, 'NOTHING TO UNDO', '#e5484d');
+    return;
+  }
+  playClick(audio);
+  refreshTopUpPanel();
+}
+
+function redoBuildStep() {
+  if (game.mode === 'run') return;
+  const snap = redoBuild(buildHistory, builder, snapshotBlueprint, rebuildFromBlueprint);
+  if (snap === null) {
+    floatText(effects, 640, 120, 'NOTHING TO REDO', '#e5484d');
+    return;
+  }
+  playClick(audio);
+  refreshTopUpPanel();
+}
+
+function cycleChallengeMode() {
+  const next = nextModeId(modeState.id);
+  setMode(modeState, next, game);
+  floatText(effects, 640, 120, `MODE: ${modeState.id.toUpperCase()}`, '#ffc53d');
+  playClick(audio);
+  refreshTopUpPanel();
+}
+
+// Bank the run just finished on the local leaderboard. Free Play banks its
+// run scrap; Time Attack and Chain bank their mode score. A run that did
+// nothing banks nothing — the table is a trophy shelf, not a log.
+function bankRunScore() {
+  const score = modeState.id === 'free' ? Math.round(run.scrap) : modeRunScore(modeState, game);
+  if (!isBankableRun(modeState.id, score, run.scrap)) {
+    floatText(effects, 640, 120, 'NOTHING TO BANK — LAUNCH A RIG FIRST', '#e5484d');
+    return;
+  }
+  const res = recordScore(leaderboard, {
+    score,
+    mode: modeState.id,
+    runScrap: Math.round(run.scrap),
+    bestCombo: run.bestCombo,
+    contractsDone: progress.done.size,
+    note: runNoteFor(modeState.id, game),
+  });
+  if (res.rank !== null) {
+    floatText(effects, 640, 120, `BANKED #${res.rank} — ${score} PTS`, '#4caf6d');
+    cheerBurst(effects, 640, 150);
+    playWin(audio);
+  } else {
+    floatText(effects, 640, 120, `${score} PTS — NOT IN THE TOP 10`, '#ffc53d');
+  }
+  refreshTopUpPanel();
+}
+
+// ---- top-up panel: mode, blueprints, undo, best score, in one place ----
+// The panel is built by JavaScript (no index.html change): a small overlay
+// in the stage's corner with four live lines and six buttons, so the new
+// systems are visible in every screenshot and reachable by mouse as well
+// as by keyboard.
+
+function mountTopUpPanel() {
+  const stage = document.getElementById('stage');
+  if (!stage || document.getElementById('topup-panel')) return;
+  const panel = document.createElement('div');
+  panel.id = 'topup-panel';
+  panel.innerHTML =
+    '<div class="topup-title">YARD EXTRAS</div>' +
+    '<div class="topup-line" id="topup-mode">FREE PLAY</div>' +
+    '<div class="topup-line" id="topup-history">Undo: nothing to undo yet</div>' +
+    '<div class="topup-line" id="topup-blueprints">Blueprints: 3 rigs</div>' +
+    '<div class="topup-line" id="topup-best">Best run: —</div>' +
+    '<div class="topup-buttons">' +
+    '<button type="button" id="topup-save">SAVE RIG</button>' +
+    '<button type="button" id="topup-load">LOAD RIG</button>' +
+    '<button type="button" id="topup-undo">UNDO</button>' +
+    '<button type="button" id="topup-redo">REDO</button>' +
+    '<button type="button" id="topup-mode-btn">MODE</button>' +
+    '<button type="button" id="topup-bank">BANK SCORE</button>' +
+    '</div>';
+  stage.appendChild(panel);
+  document.getElementById('topup-save').addEventListener('click', saveCurrentBlueprint);
+  document.getElementById('topup-load').addEventListener('click', loadLatestBlueprint);
+  document.getElementById('topup-undo').addEventListener('click', undoBuildStep);
+  document.getElementById('topup-redo').addEventListener('click', redoBuildStep);
+  document.getElementById('topup-mode-btn').addEventListener('click', cycleChallengeMode);
+  document.getElementById('topup-bank').addEventListener('click', bankRunScore);
+  refreshTopUpPanel();
+}
+
+function refreshTopUpPanel() {
+  const modeEl = document.getElementById('topup-mode');
+  if (!modeEl) return;
+  modeEl.textContent = modeStatusText(modeState, game, performance.now());
+  document.getElementById('topup-history').textContent = historyStatusText(buildHistory);
+  const snap = snapshotBlueprint(builder);
+  const rigs = blueprintCount(blueprintStore);
+  document.getElementById('topup-blueprints').textContent =
+    `Blueprints: ${rigs} rigs · yard now: ${describeBlueprint(snap)}`;
+  const best = bestScore(leaderboard);
+  document.getElementById('topup-best').textContent = best
+    ? `Best run: ${best.score} pts (${best.mode}, $${best.runScrap} scrap)`
+    : 'Best run: — launch a rig, then BANK SCORE';
+}
+
+// ---- staged screenshot scenes (?scene=crash|build|crusher|yard|storm|bridge) ----
 
 const params = new URLSearchParams(window.location.search);
 const sceneName = params.get('scene');
@@ -601,6 +795,7 @@ if (sceneName && SCENES[sceneName]) {
 }
 
 setModeUI();
+mountTopUpPanel();
 updateHUD();
 renderContracts();
 requestAnimationFrame(frame);

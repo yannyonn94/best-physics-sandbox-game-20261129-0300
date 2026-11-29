@@ -68,14 +68,18 @@ export const MATERIALS = {
   balloon:{ name: 'Balloon',       color: '#e5484d', edge: '#a92c31', scrap: 20, hp: 10, breakStrain: 0.30, density: 0.2, cost: 0 },
   rocket: { name: 'Rocket',        color: '#e8e4da', edge: '#8a8578', scrap: 50, hp: 25, breakStrain: 0.12, density: 1.4, cost: 0 },
   spring: { name: 'Spring',        color: '#ffc53d', edge: '#b8891a', scrap: 18, hp: 40, breakStrain: 0.60, density: 0.6, cost: 0 },
+  anvil:  { name: 'Anvil',         color: '#3a3f4a', edge: '#14161c', scrap: 60, hp: 120, breakStrain: 0.05, density: 6.0, cost: 0 },
+  skyballoon: { name: 'Sky balloon', color: '#ff9ecf', edge: '#c25a8e', scrap: 30, hp: 6, breakStrain: 0.30, density: 0.15, cost: 0 },
+  glider: { name: 'Glider',        color: '#7fd4c1', edge: '#3d8a78', scrap: 45, hp: 20, breakStrain: 0.12, density: 0.9, cost: 0 },
 };
 
-// The 8 buildable materials, in toolbar order.
-export const MATERIAL_KINDS = ['wood', 'steel', 'glass', 'rope', 'spring', 'wheel', 'crate', 'barrel'];
+// The 11 buildable materials, in toolbar order.
+export const MATERIAL_KINDS = ['wood', 'steel', 'glass', 'rope', 'spring', 'wheel', 'crate', 'barrel', 'anvil', 'skyballoon', 'glider'];
 
-// Powered parts: the 5 parts that move a rig on their own — wheels drive,
-// balloons lift, rockets thrust, springs bounce, barrels explode.
-export const POWERED_PARTS = ['wheel', 'balloon', 'rocket', 'spring', 'barrel'];
+// Powered parts: the 7 parts that move a rig on their own — wheels drive,
+// balloons lift, rockets thrust, gliders fly sideways, springs bounce,
+// barrels explode, sky balloons lift twice as hard.
+export const POWERED_PARTS = ['wheel', 'balloon', 'rocket', 'spring', 'barrel', 'skyballoon', 'glider'];
 
 export function isPowered(kind) {
   return POWERED_PARTS.includes(kind);
@@ -102,7 +106,7 @@ export const RANKS = [
 
 // ---- contracts ----
 
-// The 12 salvage contracts. Each has an id, a short name, a plain-English
+// The 18 salvage contracts. Each has an id, a short name, a plain-English
 // goal, a target number and a bonus payout. Progress is checked live in
 // contracts.js against the run state.
 export const CONTRACTS = [
@@ -118,6 +122,12 @@ export const CONTRACTS = [
   { id: 'wrecking-crew', name: 'Wrecking Crew',   goal: 'Wrecking ball breaks 8 parts, one swing', target: 8,    bonus: 250 },
   { id: 'steel-giant',   name: 'Steel Giant',     goal: 'Build with 20 or more steel beams',       target: 20,   bonus: 200 },
   { id: 'scrap-king',    name: 'Scrap King',      goal: 'Earn 5,000 scrap in total',                target: 5000, bonus: 500 },
+  { id: 'break-century', name: 'Century Breaker', goal: 'Break 100 parts in total',                 target: 100,  bonus: 250 },
+  { id: 'combo-max',     name: 'Full Combo',      goal: 'Reach combo x8',                            target: 8,    bonus: 300 },
+  { id: 'fifty-parts',   name: 'Fifty Parts',     goal: 'Build a yard holding 50 parts at once',     target: 50,   bonus: 200 },
+  { id: 'mega-haul',     name: 'Mega Haul',       goal: 'Send a rig over 500kg into the crusher',    target: 500,  bonus: 300 },
+  { id: 'glass-mountain', name: 'Glass Mountain', goal: 'Scrap 500 from glass in one run',           target: 500,  bonus: 300 },
+  { id: 'rocket-far',    name: 'Long Haul Rocket', goal: 'Fly a rocket rig 1200px sideways',         target: 1200, bonus: 300 },
 ];
 
 // Daily contract: one of four, picked from the calendar date so every day

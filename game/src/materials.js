@@ -115,6 +115,26 @@ export function makeRocket(world, x, y, angle = -Math.PI / 4) {
   return roundPart(world, x, y, 'rocket', 12, { thrust: 1.1, thrustAngle: angle });
 }
 
+// An anvil: one very heavy round part, denser than steel — the yard's
+// anchor weight. Drop it on a rig and the rig stays put; drop it on a tower
+// and the tower learns about gravity. Its mass comes from its density, so
+// no new physics is needed: heavy is just a number.
+export function makeAnvil(world, x, y) {
+  return roundPart(world, x, y, 'anvil', 22);
+}
+
+// A sky balloon: a small balloon that lifts more than twice as hard as a
+// plain balloon and pops at a touch — a fast way up, a fragile way to stay.
+export function makeSkyBalloon(world, x, y) {
+  return roundPart(world, x, y, 'skyballoon', 18, { lift: 3.4 });
+}
+
+// A glider: a rocket that thrusts sideways instead of up, so a rig can fly
+// across the yard instead of over it. Same thrust flag, level angle.
+export function makeGlider(world, x, y) {
+  return roundPart(world, x, y, 'glider', 14, { thrust: 0.9, thrustAngle: 0 });
+}
+
 // A crate: four corners, four edges and two diagonals — a rigid little box.
 // The diagonals are what keep it square under load; without them a crate
 // folds into a diamond the first time the ball hits it.
@@ -151,6 +171,9 @@ export function buildPartByKind(world, entry) {
   if (entry.kind === 'wheel') return makeWheel(world, entry.x, entry.y);
   if (entry.kind === 'barrel') return makeBarrel(world, entry.x, entry.y);
   if (entry.kind === 'balloon') return makeBalloon(world, entry.x, entry.y);
+  if (entry.kind === 'skyballoon') return makeSkyBalloon(world, entry.x, entry.y);
+  if (entry.kind === 'anvil') return makeAnvil(world, entry.x, entry.y);
+  if (entry.kind === 'glider') return makeGlider(world, entry.x, entry.y);
   if (entry.kind === 'rocket') return makeRocket(world, entry.x, entry.y);
   if (entry.kind === 'spring') return makeSpring(world, entry.x1, entry.y1, entry.x2, entry.y2);
   if (entry.x1 !== undefined) return makeBeam(world, entry.x1, entry.y1, entry.x2, entry.y2, entry.kind);

@@ -9,7 +9,8 @@
 import { nearestParticle, pinParticle } from './physics.js';
 import {
   makeBeam, makeSpring, makeWheel, makeCrate, makeBarrel,
-  makeBalloon, makeRocket, weldParticles, removePart, buildPartByKind,
+  makeBalloon, makeRocket, makeAnvil, makeSkyBalloon, makeGlider,
+  weldParticles, removePart, buildPartByKind,
 } from './materials.js';
 
 // The registry: id, label, hint, input mode, and the factory for click tools.
@@ -24,6 +25,9 @@ export const TOOLS = [
   { id: 'barrel', label: 'Barrel',  hint: 'Click to drop a powder barrel — it explodes', mode: 'click', make: makeBarrel },
   { id: 'balloon',label: 'Balloon', hint: 'Click to tie on a lifting balloon',            mode: 'click', make: makeBalloon },
   { id: 'rocket', label: 'Rocket',  hint: 'Click to bolt on a rocket',                    mode: 'click', make: makeRocket },
+  { id: 'anvil',  label: 'Anvil',   hint: 'Click to drop a heavy anvil — it holds a rig down', mode: 'click', make: makeAnvil },
+  { id: 'skyballoon', label: 'Sky Balloon', hint: 'Click to tie on a sky balloon — lifts twice as hard, pops fast', mode: 'click', make: makeSkyBalloon },
+  { id: 'glider', label: 'Glider',  hint: 'Click to bolt on a glider — flies sideways across the yard', mode: 'click', make: makeGlider },
   { id: 'weld',   label: 'Weld',    hint: 'Click two points to weld them together',       mode: 'weld' },
   { id: 'delete', label: 'Delete',  hint: 'Click a part to scrap it from the yard',       mode: 'delete' },
 ];

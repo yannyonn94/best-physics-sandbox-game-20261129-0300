@@ -1,4 +1,4 @@
-// Salvage Yard — contracts.js: goals beyond free play. 12 salvage contracts,
+// Salvage Yard — contracts.js: goals beyond free play. 18 salvage contracts,
 // a daily contract, 5 yard ranks, and the combo multiplier that makes every
 // chain break pay more than the last.
 //
@@ -79,6 +79,12 @@ export function contractValues(progress, game) {
     'wrecking-crew': s.ballBreaks,
     'steel-giant': counts.steelBeams,
     'scrap-king': progress.totalScrap,
+    'break-century': progress.totalBreaks,
+    'combo-max': s.bestCombo,
+    'fifty-parts': counts.parts,
+    'mega-haul': s.launchMass,
+    'glass-mountain': s.glassScrap,
+    'rocket-far': s.rocketDistance,
   };
 }
 
@@ -90,6 +96,7 @@ function contractGates(progress, game) {
   const s = game.run;
   return {
     'heavy-haul': () => game.inCrusher,
+    'mega-haul': () => game.inCrusher,
     'six-wheels': () => s.launched,
     'tower-of-scrap': () => s.collapsed,
     'balloonist': () => s.balloonHigh,

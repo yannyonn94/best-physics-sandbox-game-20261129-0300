@@ -154,6 +154,7 @@ main {
 #stage {
   flex: 1;
   min-width: 0;
+  position: relative;
 }
 
 #game {
@@ -275,4 +276,51 @@ footer {
   #contracts {
     width: auto;
   }
+}
+
+/* ---- top-up panel: yard extras overlay in the stage corner ---- */
+
+#topup-panel {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 300px;
+  padding: 10px 12px;
+  background: #1f2a33;
+  border: 3px solid #0f171d;
+  color: #f5f1e6;
+  font-size: 12px;
+  line-height: 1.5;
+  z-index: 5;
+}
+
+#topup-panel .topup-title {
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #ffc53d;
+  margin-bottom: 4px;
+}
+
+#topup-panel .topup-line {
+  overflow-wrap: break-word;
+}
+
+#topup-panel .topup-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+#topup-panel button {
+  flex: 1 1 30%;
+  padding: 5px 4px;
+  font-size: 11px;
+  background: #ff7a1a;
+  border-color: #0f171d;
+  color: #1f2a33;
+}
+
+#topup-panel button:hover {
+  background: #ffc53d;
 }
